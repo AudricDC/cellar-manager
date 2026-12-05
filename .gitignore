@@ -1,0 +1,11 @@
+# Credentials
+.streamlit/secrets.toml
+.streamlit/*.json
+
+# Cellar data (local CSV backend)
+data/
+
+__pycache__/
+.venv/
+.idea/
+.DS_Store
