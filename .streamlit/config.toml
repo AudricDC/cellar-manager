@@ -1,0 +1,3 @@
+[client]
+# Hide the developer menu: cleaner on a phone
+toolbarMode = "minimal"

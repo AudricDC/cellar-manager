@@ -501,16 +501,23 @@ def add_form(table: str) -> None:
 
 
 def filtered(table: str, df: pd.DataFrame) -> pd.DataFrame:
-    left, right = st.columns([3, 2])
-    search = left.text_input("Search", key=f"search-{table}", placeholder="Name, producer, region, location…")
     category = "Colour" if table == "Wines" else "Style"
     options = WINE_COLOURS if table == "Wines" else sorted(s for s in df["Style"].unique() if s)
-    chosen = right.multiselect(category, options, key=f"filter-{table}")
-    cellars = st.multiselect("Cellar", CELLARS, key=f"cellar-{table}")
-    show_empty = st.toggle("Show finished bottles", key=f"empty-{table}")
+    # Search and a Filters button on one row: compact on a phone, one click away on the laptop
+    state = st.session_state
+    active = (bool(state.get(f"filter-{table}")) + bool(state.get(f"cellar-{table}"))
+              + bool(state.get(f"empty-{table}")))
+    with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
+        search = st.text_input("Search", key=f"search-{table}", placeholder="Name, producer, region, location…",
+                               label_visibility="collapsed")
+        with st.popover(f"Filters ({active})" if active else "Filters", icon=":material/filter_list:",
+                        width="content"):
+            chosen = st.multiselect(category, options, key=f"filter-{table}")
+            cellars = st.multiselect("Cellar", CELLARS, key=f"cellar-{table}")
+            show_empty = st.toggle("Show finished bottles", key=f"empty-{table}")
 
     if search:
-        text = df.drop(columns="ID").astype(str).agg(" ".join, axis=1)
+        text = df.drop(columns="ID").astype(object).fillna("").astype(str).agg(" ".join, axis=1)
         df = df[text.str.contains(search, case=False, regex=False)]
     if chosen:
         df = df[df[category].isin(chosen)]
@@ -597,7 +604,7 @@ def render_cards(table: str, df: pd.DataFrame) -> None:
             for line in (details, cellar_line(table, row), pairing):
                 if line:
                     st.caption(line)
-            with st.container(horizontal=True, vertical_alignment="center"):
+            with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                 qty = int(row["Quantity"])
                 st.markdown(f"**{qty}** bottle{'s' if qty != 1 else ''}")
                 st.button("➖", key=f"dec-{row['ID']}", on_click=change_quantity, args=(table, row["ID"], -1),
@@ -656,10 +663,10 @@ def render_table(table: str) -> None:
 def render_bottles(table: str) -> None:
     df = get(table)
     in_stock = df[df["Quantity"] > 0]
-    cols = st.columns(3)
-    cols[0].metric("Bottles", int(in_stock["Quantity"].sum()))
-    cols[1].metric("References", len(in_stock))
-    cols[2].metric("Value", f"{bottle_value(in_stock):,.0f} €")
+    with st.container(horizontal=True, horizontal_alignment="distribute"):
+        st.metric("Bottles", int(in_stock["Quantity"].sum()), width="content")
+        st.metric("References", len(in_stock), width="content")
+        st.metric("Value", f"{bottle_value(in_stock):,.0f} €", width="content")
 
     with st.expander(f"➕ Add a {KINDS[table]['label']}"):
         add_form(table)
@@ -674,13 +681,12 @@ def render_bottles(table: str) -> None:
 
 def render_overview() -> None:
     wines, beers, tastings = get("Wines"), get("Beers"), get("Tastings")
-    cols = st.columns(2)
-    cols[0].metric("🍷 Wine bottles", int(wines["Quantity"].sum()))
-    cols[1].metric("🍺 Beer bottles", int(beers["Quantity"].sum()))
-    cols = st.columns(2)
-    cols[0].metric("Cellar value", f"{bottle_value(wines) + bottle_value(beers):,.0f} €")
     this_year = pd.to_datetime(tastings["Date"], errors="coerce").dt.year == date.today().year
-    cols[1].metric("Tastings this year", int(this_year.sum()))
+    with st.container(horizontal=True, horizontal_alignment="distribute"):
+        st.metric("🍷 Wines", int(wines["Quantity"].sum()), width="content")
+        st.metric("🍺 Beers", int(beers["Quantity"].sum()), width="content")
+        st.metric("Value", f"{bottle_value(wines) + bottle_value(beers):,.0f} €", width="content")
+        st.metric("Tastings this year", int(this_year.sum()), width="content")
 
     st.subheader("⏳ To drink soon")
     soon = [
