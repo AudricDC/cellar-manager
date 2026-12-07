@@ -1,3 +1,4 @@
+import hmac
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -388,6 +389,30 @@ def as_text(col: str, value) -> str:
     return format_number(value) if col in NUMERIC else str(value).strip()
 
 
+def confirm_api_call(bottle_id: str) -> bool:
+    """Gate before a paid Claude call: password (asked once per session), then an explicit click."""
+    try:
+        expected = st.secrets.get("suggest_password")
+    except FileNotFoundError:
+        expected = None
+    if not expected:
+        st.error("✨ is locked: add `suggest_password` to the app's secrets.")
+        return False
+    st.warning("This asks Claude with web search, paid from your API credits (about €0.05-0.25).", icon="💳")
+    unlocked = st.session_state.get("suggest_unlocked", False)
+    with st.form(f"confirm-{bottle_id}", border=False):
+        password = "" if unlocked else st.text_input("Password", type="password")
+        go = st.form_submit_button("✨ Search", type="primary")
+    if not go:
+        return False
+    if not unlocked:
+        if not hmac.compare_digest(password.encode(), str(expected).encode()):
+            st.error("Wrong password.")
+            return False
+        st.session_state["suggest_unlocked"] = True
+    return True
+
+
 @st.dialog("✨ Suggestions", width="large")
 def suggest_dialog(table: str, bottle_id: str) -> None:
     import anthropic
@@ -395,6 +420,8 @@ def suggest_dialog(table: str, bottle_id: str) -> None:
     row = get(table).set_index("ID").loc[bottle_id]
     st.markdown(f"**{describe(table, row)[0]}**")
     cache = st.session_state.setdefault("suggestions", {})
+    if bottle_id not in cache and not confirm_api_call(bottle_id):
+        return
     if bottle_id not in cache:
         with st.spinner("Searching the web… (up to a minute)"):
             try:
