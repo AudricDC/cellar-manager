@@ -25,7 +25,7 @@ TABLES = {
     "Tastings": ["Date", "Type", "Name", "Producer", "Vintage", "Rating", "Occasion", "Notes"],
 }
 # Price = what you paid. Est. price = current market price found online.
-# Rating = your own score (1-5). Community score = online score with its source, e.g. "4.1/5 Vivino".
+# Rating = your own score, 0.25 to 5 in steps of 0.25 (like Untappd). Community score = online score with its source, e.g. "4.1/5 Vivino".
 NOTES_MAX = 255  # max characters for Notes (bottles and tastings)
 NUMERIC = {"Vintage", "Quantity", "Drink from", "Drink until", "Price", "Est. price", "ABV", "Rating"}
 DATES = {"Purchase date", "Best before", "Date"}
@@ -257,7 +257,7 @@ def drink_dialog(table: str, bottle_id: str) -> None:
     st.markdown(f"**{title}**")
     with st.form("drink"):
         tasted_on = st.date_input("Date", value=date.today())
-        stars = st.feedback("stars")
+        rating = st.number_input("My rating (0.25-5)", min_value=0.25, max_value=5.0, value=None, step=0.25)
         occasion = st.text_input("Occasion", placeholder="Dinner with friends…")
         notes = st.text_area("Tasting notes", max_chars=NOTES_MAX)
         if st.form_submit_button("Log it and remove one bottle", type="primary"):
@@ -268,7 +268,7 @@ def drink_dialog(table: str, bottle_id: str) -> None:
                 "Name": row["Name"],
                 "Producer": row[KINDS[table]["producer"]],
                 "Vintage": row.get("Vintage"),
-                "Rating": None if stars is None else stars + 1,
+                "Rating": rating,
                 "Occasion": occasion,
                 "Notes": notes,
             }
@@ -531,8 +531,8 @@ def filtered(table: str, df: pd.DataFrame) -> pd.DataFrame:
     return df.assign(_later=urgent).sort_values(["_later", "Name"]).drop(columns="_later")
 
 
-INTEGERS = {"Vintage", "Quantity", "Drink from", "Drink until", "Rating"}
-FIELD_LABELS = {"Price": "Paid (€ per bottle)", "Est. price": "Estimated price (€)", "Rating": "My rating (1-5)",
+INTEGERS = {"Vintage", "Quantity", "Drink from", "Drink until"}
+FIELD_LABELS = {"Price": "Paid (€ per bottle)", "Est. price": "Estimated price (€)", "Rating": "My rating (0.25-5)",
                 "Community score": "Community score (online)", "ABV": "ABV %"}
 
 
@@ -545,8 +545,11 @@ def field_input(table: str, col: str, value, key: str):
         options = options + ([value] if value and value not in options else [])
         return st.selectbox(label, options, index=None if empty or not value else options.index(value), key=key)
     if col in INTEGERS:
-        limits = {"Quantity": (0, 9999), "Rating": (1, 5)}.get(col, (1900, 2200))
+        limits = {"Quantity": (0, 9999)}.get(col, (1900, 2200))
         return st.number_input(label, *limits, value=None if empty else int(value), step=1, key=key)
+    if col == "Rating":
+        return st.number_input(label, min_value=0.25, max_value=5.0, value=None if empty else float(value),
+                               step=0.25, key=key)
     if col in NUMERIC:
         return st.number_input(label, min_value=0.0, value=None if empty else float(value),
                                step=0.1 if col == "ABV" else 0.5, key=key)
@@ -631,7 +634,7 @@ def render_table(table: str) -> None:
         "Est. price": st.column_config.NumberColumn("Est. price (€)", min_value=0.0, format="%.2f",
                                                     help="Current market price found online"),
         "Purchase date": st.column_config.DateColumn(format="YYYY-MM-DD"),
-        "Rating": st.column_config.NumberColumn(min_value=1, max_value=5, step=1, format="%d ⭐",
+        "Rating": st.column_config.NumberColumn(min_value=0.25, max_value=5.0, step=0.25, format="%.2f ⭐",
                                                 help="Your own score"),
         "Community score": st.column_config.TextColumn(help="Online score with its source, e.g. 4.1/5 Vivino"),
         "Vintage": st.column_config.NumberColumn(**number),
@@ -726,7 +729,7 @@ def render_tastings(tastings: pd.DataFrame) -> None:
     recent = tastings.sort_values("Date", ascending=False, na_position="last")
     picked = st.dataframe(recent, hide_index=True, height=min(400, 38 + 35 * len(recent)), key="tastings",
                           on_select="rerun", selection_mode="multi-row",
-                          column_config={"Rating": st.column_config.NumberColumn(format="%d ⭐"),
+                          column_config={"Rating": st.column_config.NumberColumn(format="%.2f ⭐"),
                                          "Vintage": st.column_config.NumberColumn(format="%d")})
     rows = picked.selection.rows
     if not rows:
