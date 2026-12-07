@@ -26,7 +26,7 @@ TABLES = {
 }
 # Price = what you paid. Est. price = current market price found online.
 # Rating = your own score (1-5). Community score = online score with its source, e.g. "4.1/5 Vivino".
-NOTES_MAX = 255  # max characters for a bottle's Notes
+NOTES_MAX = 255  # max characters for Notes (bottles and tastings)
 NUMERIC = {"Vintage", "Quantity", "Drink from", "Drink until", "Price", "Est. price", "ABV", "Rating"}
 DATES = {"Purchase date", "Best before", "Date"}
 # Per bottle table: icon, singular label, producer column
@@ -259,7 +259,7 @@ def drink_dialog(table: str, bottle_id: str) -> None:
         tasted_on = st.date_input("Date", value=date.today())
         stars = st.feedback("stars")
         occasion = st.text_input("Occasion", placeholder="Dinner with friends…")
-        notes = st.text_area("Tasting notes")
+        notes = st.text_area("Tasting notes", max_chars=NOTES_MAX)
         if st.form_submit_button("Log it and remove one bottle", type="primary"):
             change_quantity(table, bottle_id, -1)
             tasting = {
