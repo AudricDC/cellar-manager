@@ -390,7 +390,7 @@ def as_text(col: str, value) -> str:
 
 
 def confirm_api_call(bottle_id: str) -> bool:
-    """Gate before a paid Claude call: password (asked once per session), then an explicit click."""
+    """Gate before every paid Claude call: the password must be typed each time."""
     try:
         expected = st.secrets.get("suggest_password")
     except FileNotFoundError:
@@ -399,17 +399,14 @@ def confirm_api_call(bottle_id: str) -> bool:
         st.error("✨ is locked: add `suggest_password` to the app's secrets.")
         return False
     st.warning("This asks Claude with web search, paid from your API credits (about €0.05-0.25).", icon="💳")
-    unlocked = st.session_state.get("suggest_unlocked", False)
-    with st.form(f"confirm-{bottle_id}", border=False):
-        password = "" if unlocked else st.text_input("Password", type="password")
+    with st.form(f"confirm-{bottle_id}", border=False, clear_on_submit=True):
+        password = st.text_input("Password", type="password")
         go = st.form_submit_button("✨ Search", type="primary")
     if not go:
         return False
-    if not unlocked:
-        if not hmac.compare_digest(password.encode(), str(expected).encode()):
-            st.error("Wrong password.")
-            return False
-        st.session_state["suggest_unlocked"] = True
+    if not hmac.compare_digest(password.encode(), str(expected).encode()):
+        st.error("Wrong password.")
+        return False
     return True
 
 
