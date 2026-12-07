@@ -26,6 +26,7 @@ TABLES = {
 }
 # Price = what you paid. Est. price = current market price found online.
 # Rating = your own score (1-5). Community score = online score with its source, e.g. "4.1/5 Vivino".
+NOTES_MAX = 255  # max characters for a bottle's Notes
 NUMERIC = {"Vintage", "Quantity", "Drink from", "Drink until", "Price", "Est. price", "ABV", "Rating"}
 DATES = {"Purchase date", "Best before", "Date"}
 # Per bottle table: icon, singular label, producer column
@@ -487,7 +488,7 @@ def add_form(table: str) -> None:
         location = right.text_input("Location", placeholder="Rack A, shelf 2…")
         price = left.number_input("Price per bottle (€)", min_value=0.0, value=None, step=0.5)
         purchased = st.date_input("Purchase date", value=date.today())
-        notes = st.text_area("Notes")
+        notes = st.text_area("Notes", max_chars=NOTES_MAX)
         if st.form_submit_button(f"Add {KINDS[table]['label']}", type="primary"):
             if not name.strip():
                 st.error("Name is required.")
@@ -551,7 +552,9 @@ def field_input(table: str, col: str, value, key: str):
                                step=0.1 if col == "ABV" else 0.5, key=key)
     if col in DATES:
         return st.date_input(label, value=None if empty else value, key=key)
-    if col in ("Notes", "Food pairing"):
+    if col == "Notes":  # older notes longer than the limit stay editable instead of crashing
+        return st.text_area(label, value=value, key=key, max_chars=max(NOTES_MAX, len(value)))
+    if col == "Food pairing":
         return st.text_area(label, value=value, key=key)
     return st.text_input(label, value=value, key=key)
 
@@ -635,6 +638,7 @@ def render_table(table: str) -> None:
         "Drink from": st.column_config.NumberColumn(**number),
         "Drink until": st.column_config.NumberColumn(**number),
         "Cellar": st.column_config.SelectboxColumn(options=CELLARS),
+        "Notes": st.column_config.TextColumn(max_chars=NOTES_MAX),
     }
     if table == "Wines":
         config |= {
