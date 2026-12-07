@@ -714,14 +714,34 @@ def render_overview() -> None:
         by_style = beers[beers["Quantity"] > 0].groupby("Style")["Quantity"].sum()
         st.dataframe(by_style.rename("Bottles"))
 
-    st.subheader("📝 Recent tastings")
+    st.subheader("📝 Tastings")
     if tastings.empty:
         st.caption("No tastings yet: use 🥂 Drink on a bottle.")
     else:
-        recent = tastings.sort_values("Date", ascending=False, na_position="last").head(10)
-        st.dataframe(recent, hide_index=True,
-                     column_config={"Rating": st.column_config.NumberColumn(format="%d ⭐"),
-                                    "Vintage": st.column_config.NumberColumn(format="%d")})
+        render_tastings(tastings)
+
+
+def render_tastings(tastings: pd.DataFrame) -> None:
+    """All tastings, newest first. Tick rows to delete them (e.g. logged by mistake)."""
+    recent = tastings.sort_values("Date", ascending=False, na_position="last")
+    picked = st.dataframe(recent, hide_index=True, height=min(400, 38 + 35 * len(recent)), key="tastings",
+                          on_select="rerun", selection_mode="multi-row",
+                          column_config={"Rating": st.column_config.NumberColumn(format="%d ⭐"),
+                                         "Vintage": st.column_config.NumberColumn(format="%d")})
+    rows = picked.selection.rows
+    if not rows:
+        st.caption("Tick rows to delete tastings logged by mistake.")
+        return
+    labels = [f"{r['Name']} ({r['Date']})" for _, r in recent.iloc[rows].iterrows()]
+    st.caption("Selected: " + ", ".join(labels) + ". Deleting doesn't put the bottle back: use ➕ on its card.")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        sure = st.checkbox(f"Yes, delete {len(rows)} tasting{'s' if len(rows) > 1 else ''}", key="confirm-tastings")
+        if st.button("🗑️ Delete", disabled=not sure, key="delete-tastings"):
+            save("Tastings", tastings.drop(index=recent.index[rows]))
+            for k in ("tastings", "confirm-tastings"):
+                st.session_state.pop(k, None)
+            st.toast(f"Deleted {len(rows)} tasting{'s' if len(rows) > 1 else ''}", icon="🗑️")
+            st.rerun()
 
 
 st.session_state.setdefault("data", {})
