@@ -1,7 +1,9 @@
 import hmac
+import threading
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -43,11 +45,73 @@ st.set_page_config(page_title="La Cave", page_icon="🍷", layout="centered")
 # Requires `gspread` in requirements.txt and .streamlit/secrets.toml.
 # One spreadsheet with a tab per table (Wines, Beers, Tastings), created if missing.
 @st.cache_resource
-def get_spreadsheet():
+def get_client():
     import gspread
 
-    client = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
-    return client.open_by_key(st.secrets["sheet_id"])
+    return gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
+
+
+@st.cache_resource
+def get_spreadsheet():
+    return get_client().open_by_key(st.secrets["sheet_id"])
+
+
+# Backup: a separate spreadsheet (secrets "backup_sheet_id") with two overwritten copies of every tab.
+# "session" is refreshed each time the app is opened, "daily" at most once a day, so opening the app
+# twice after a mistake can't overwrite both copies.
+BACKUP_INFO = "Backup info"
+TIMEZONE = ZoneInfo("Europe/Paris")
+
+
+def backup_sheets() -> list[str]:
+    """Copy the live tabs (exact copies, formats included) over the backup tabs. Returns the slots refreshed."""
+    backup_id = st.secrets.get("backup_sheet_id")
+    if not backup_id:
+        return []
+    backup = get_client().open_by_key(backup_id)
+    tabs = {ws.title: ws for ws in backup.worksheets()}
+    info = tabs.get(BACKUP_INFO) or backup.add_worksheet(BACKUP_INFO, rows=10, cols=2)
+    saved = {row[0]: row[1] for row in info.get_all_values()[1:] if len(row) > 1}
+    now = datetime.now(TIMEZONE)
+    slots = ["session"] + ([] if saved.get("daily", "").startswith(f"{now:%Y-%m-%d}") else ["daily"])
+    for slot in slots:
+        requests = []
+        for table in TABLES:
+            name = f"{table} ({slot})"
+            copy = get_worksheet(table).copy_to(backup_id)  # lands as "Copy of …"
+            if name in tabs:
+                requests.append({"deleteSheet": {"sheetId": tabs[name].id}})
+            requests.append({"updateSheetProperties": {"properties": {"sheetId": copy["sheetId"], "title": name},
+                                                       "fields": "title"}})
+        backup.batch_update({"requests": requests})  # delete the old copies and rename the new ones at once
+        saved[slot] = f"{now:%Y-%m-%d %H:%M}"
+    info.update([["Copy", "Saved at (Paris time)"]] + [[k, saved[k]] for k in ("session", "daily") if k in saved],
+                "A1", value_input_option="RAW")
+    return slots
+
+
+BACKUP_LOCK = threading.Lock()  # two visits at once must not copy and delete the same tabs together
+
+
+def run_backup(outcome: dict) -> None:
+    try:
+        with BACKUP_LOCK:
+            outcome["slots"] = backup_sheets()
+    except Exception as e:  # the app must keep working without its backup
+        outcome["error"] = str(e) or type(e).__name__
+
+
+def backup_once_per_visit() -> None:
+    """Start the backup in the background (it takes ~8 s) once per visit; report a failure on a later click."""
+    if BACKEND != "gsheets":
+        return
+    outcome = st.session_state.get("backup")
+    if outcome is None:
+        st.session_state.backup = outcome = {}
+        threading.Thread(target=run_backup, args=(outcome,), daemon=True).start()
+    elif outcome.get("error") and not outcome.get("reported"):
+        outcome["reported"] = True
+        st.toast(f"Backup failed: {outcome['error']}", icon="⚠️")
 
 
 def get_worksheet(table: str):
@@ -241,7 +305,8 @@ def cellar_line(table: str, row: pd.Series) -> str:
 
 
 def bottle_value(df: pd.DataFrame) -> float:
-    return float((df["Quantity"] * df["Price"].fillna(0)).sum())
+    """Estimated value: estimated price, or what you paid when there is no estimate."""
+    return float((df["Quantity"] * df["Est. price"].fillna(df["Price"]).fillna(0)).sum())
 
 
 def change_quantity(table: str, bottle_id: str, delta: int) -> None:
@@ -697,7 +762,8 @@ def render_bottles(table: str) -> None:
     with st.container(horizontal=True, horizontal_alignment="distribute"):
         st.metric("Bottles", int(in_stock["Quantity"].sum()), width="content")
         st.metric("References", len(in_stock), width="content")
-        st.metric("Value", f"{bottle_value(in_stock):,.0f} €", width="content")
+        st.metric("Estimated value", f"{bottle_value(in_stock):,.0f} €", width="content",
+                  help="Quantity × estimated price (or price paid when there is no estimate)")
 
     with st.expander(f"➕ Add a {KINDS[table]['label']}"):
         add_form(table)
@@ -716,7 +782,8 @@ def render_overview() -> None:
     with st.container(horizontal=True, horizontal_alignment="distribute"):
         st.metric("🍷 Wines", int(wines["Quantity"].sum()), width="content")
         st.metric("🍺 Beers", int(beers["Quantity"].sum()), width="content")
-        st.metric("Value", f"{bottle_value(wines) + bottle_value(beers):,.0f} €", width="content")
+        st.metric("Estimated value", f"{bottle_value(wines) + bottle_value(beers):,.0f} €", width="content",
+                  help="Quantity × estimated price (or price paid when there is no estimate)")
         st.metric("Tastings this year", int(this_year.sum()), width="content")
 
     st.subheader("⏳ To drink soon")
@@ -772,6 +839,7 @@ def render_tastings(tastings: pd.DataFrame) -> None:
 
 
 st.session_state.setdefault("data", {})
+backup_once_per_visit()
 
 st.title("🍷🍺 La Cave")
 wines_tab, beers_tab, cellar_tab = st.tabs(["🍷 Wines", "🍺 Beers", "📊 Cellar"])
