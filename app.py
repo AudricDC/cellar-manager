@@ -857,19 +857,25 @@ def render_overview() -> None:
         by_style = beers[beers["Quantity"] > 0].groupby("Style")["Quantity"].sum()
         st.dataframe(by_style.rename("Bottles"))
 
-    st.subheader("📝 Tastings")
-    if tastings.empty:
-        st.caption("No tastings yet: use 🥂 Drink on a bottle.")
-    else:
-        render_tastings(tastings)
+    for table, kind in KINDS.items():
+        st.subheader(f"📝 {kind['label'].capitalize()} tastings")
+        render_tastings(table, tastings)
 
 
-def render_tastings(tastings: pd.DataFrame) -> None:
-    """All tastings, newest first. Tick rows to delete them (e.g. logged by mistake)."""
-    recent = tastings.sort_values("Date", ascending=False, na_position="last")
-    picked = st.dataframe(recent, hide_index=True, height=min(400, 38 + 35 * len(recent)), key="tastings",
+def render_tastings(table: str, tastings: pd.DataFrame) -> None:
+    """Tastings of one kind (wine or beer), newest first. Tick rows to delete them (e.g. logged by mistake)."""
+    kind = KINDS[table]
+    recent = tastings[tastings["Type"] == kind["label"].capitalize()]
+    if recent.empty:
+        st.caption(f"No {kind['label']} tastings yet: use 🥂 Drink on a bottle.")
+        return
+    recent = recent.sort_values("Date", ascending=False, na_position="last")
+    key = f"tastings-{table}"
+    picked = st.dataframe(recent, hide_index=True, height=min(400, 38 + 35 * len(recent)), key=key,
                           on_select="rerun", selection_mode="multi-row",
-                          column_config={"Rating": st.column_config.NumberColumn(format="%.2f ⭐"),
+                          column_order=[c for c in TABLES["Tastings"] if c != "Type"],
+                          column_config={"Producer": kind["producer"],
+                                         "Rating": st.column_config.NumberColumn(format="%.2f ⭐"),
                                          "Vintage": st.column_config.NumberColumn(format="%d")})
     rows = picked.selection.rows
     if not rows:
@@ -878,10 +884,11 @@ def render_tastings(tastings: pd.DataFrame) -> None:
     labels = [f"{r['Name']} ({r['Date']})" for _, r in recent.iloc[rows].iterrows()]
     st.caption("Selected: " + ", ".join(labels) + ". Deleting doesn't put the bottle back: use ➕ on its card.")
     with st.container(horizontal=True, vertical_alignment="center"):
-        sure = st.checkbox(f"Yes, delete {len(rows)} tasting{'s' if len(rows) > 1 else ''}", key="confirm-tastings")
-        if st.button("🗑️ Delete", disabled=not sure, key="delete-tastings"):
+        sure = st.checkbox(f"Yes, delete {len(rows)} tasting{'s' if len(rows) > 1 else ''}",
+                           key=f"confirm-{key}")
+        if st.button("🗑️ Delete", disabled=not sure, key=f"delete-{key}"):
             save("Tastings", tastings.drop(index=recent.index[rows]))
-            for k in ("tastings", "confirm-tastings"):
+            for k in (key, f"confirm-{key}"):
                 st.session_state.pop(k, None)
             st.toast(f"Deleted {len(rows)} tasting{'s' if len(rows) > 1 else ''}", icon="🗑️")
             st.rerun()
