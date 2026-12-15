@@ -600,6 +600,7 @@ FILTERS = {
 SORTS = {
     "Drink first": None,
     "Name (A→Z)": ("Name", True),
+    "Producer (A→Z)": ("_producer", True),  # shown as "Brewery (A→Z)" on beers
     "Vintage (oldest first)": ("Vintage", True),
     "Vintage (newest first)": ("Vintage", False),
     "Drink until (soonest)": ("Drink until", True),
@@ -642,7 +643,8 @@ def filtered(table: str, df: pd.DataFrame) -> pd.DataFrame:
                 chosen[col] = st.multiselect(col, options, key=f"filter-{table}-{col}")
             show_empty = st.toggle("Show finished bottles", key=f"empty-{table}")
         with st.popover("Sort", icon=":material/sort:", width="content"):
-            sort = st.radio("Sort by", sorts, key=sort_key, label_visibility="collapsed")
+            sort = st.radio("Sort by", sorts, key=sort_key, label_visibility="collapsed",
+                            format_func=lambda s: s.replace("Producer", KINDS[table]["producer"]))
 
     if search:
         text = df.drop(columns="ID").astype(object).fillna("").astype(str).agg(" ".join, axis=1)
@@ -656,7 +658,13 @@ def filtered(table: str, df: pd.DataFrame) -> pd.DataFrame:
         df = df.assign(_key=~df["Status"].map(is_urgent)).sort_values(["_key", "Name"])
     else:
         col, ascending = SORTS[sort]
-        df = df.assign(_key=df["Community score"].map(score_value) if col == "_score" else df[col])
+        if col == "_score":
+            key = df["Community score"].map(score_value)
+        elif col == "_producer":  # bottles without a producer go last
+            key = df[KINDS[table]["producer"]].replace("", None)
+        else:
+            key = df[col]
+        df = df.assign(_key=key)
         df = df.sort_values(["_key", "Name"], ascending=[ascending, True], na_position="last")
     return df.drop(columns=["_key", "Status"])
 
