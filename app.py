@@ -1,4 +1,5 @@
 import hmac
+import re
 import threading
 import uuid
 from datetime import date, datetime, timedelta
@@ -286,8 +287,8 @@ def cellar_line(table: str, row: pd.Series) -> str:
     years = [format_number(row["Drink from"]), format_number(row["Drink until"])]
     if any(years):
         parts.append(f"🗓️ {'–'.join(y or '?' for y in years)}")
-    elif table == "Beers" and pd.notna(row["Best before"]):
-        parts.append(f"🗓️ best before {row['Best before']:%d/%m/%Y}")
+    if table == "Beers" and pd.notna(row["Best before"]):
+        parts.append(f"⌛ best before {row['Best before']:%d/%m/%Y}")
     parts.append(status(table, row))
     if row["Community score"]:
         parts.append(f"🌐 {row['Community score']}")
@@ -590,34 +591,74 @@ def add_form(table: str) -> None:
             st.rerun()  # refresh counters and cards with the new bottle
 
 
+# Multi-choice filters in the Filters popover, per table (Status is computed, the rest are columns)
+FILTERS = {
+    "Wines": ["Colour", "Status", "Region", "Producer", "Cellar"],
+    "Beers": ["Style", "Status", "Brewery", "Country", "Format", "Cellar"],
+}
+# Sort choices: column and ascending order; None = bottles to drink soon first
+SORTS = {
+    "Drink first": None,
+    "Name (A→Z)": ("Name", True),
+    "Vintage (oldest first)": ("Vintage", True),
+    "Vintage (newest first)": ("Vintage", False),
+    "Drink until (soonest)": ("Drink until", True),
+    "Best before (soonest)": ("Best before", True),
+    "Community score (best)": ("_score", False),
+    "My rating (best)": ("Rating", False),
+    "Estimated price (highest)": ("Est. price", False),
+    "Quantity (most)": ("Quantity", False),
+}
+
+
+def score_value(text: str) -> float:
+    """Community score on a 0-100 scale, to sort '4.1/5 Untappd' and '94 pts Parker' alike."""
+    if match := re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+)", text):
+        return float(match[1]) / float(match[2]) * 100
+    if match := re.search(r"\d+(?:\.\d+)?", text):
+        value = float(match[0])
+        return value * 20 if value <= 5 else value * 5 if value <= 20 else value
+    return float("nan")
+
+
 def filtered(table: str, df: pd.DataFrame) -> pd.DataFrame:
-    category = "Colour" if table == "Wines" else "Style"
-    options = WINE_COLOURS if table == "Wines" else sorted(s for s in df["Style"].unique() if s)
-    # Search and a Filters button on one row: compact on a phone, one click away on the laptop
+    df = df.assign(Status=[status(table, row) for _, row in df.iterrows()] if len(df) else [])
+    fixed = {"Colour": WINE_COLOURS, "Cellar": CELLARS, "Format": BEER_FORMATS}
+    sorts = [s for s in SORTS if table == "Beers" or s != "Best before (soonest)"]
+    # Search, Filters and Sort on one row: compact on a phone, one click away on the laptop
     state = st.session_state
-    active = (bool(state.get(f"filter-{table}")) + bool(state.get(f"cellar-{table}"))
+    active = (sum(bool(state.get(f"filter-{table}-{col}")) for col in FILTERS[table])
               + bool(state.get(f"empty-{table}")))
+    sort_key = f"sort-{table}"
     with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
         search = st.text_input("Search", key=f"search-{table}", placeholder="Name, producer, region, location…",
                                label_visibility="collapsed")
         with st.popover(f"Filters ({active})" if active else "Filters", icon=":material/filter_list:",
                         width="content"):
-            chosen = st.multiselect(category, options, key=f"filter-{table}")
-            cellars = st.multiselect("Cellar", CELLARS, key=f"cellar-{table}")
+            chosen = {}
+            for col in FILTERS[table]:
+                present = {v for v in df[col] if v}
+                options = [v for v in fixed[col] if v in present] if col in fixed else sorted(present)
+                chosen[col] = st.multiselect(col, options, key=f"filter-{table}-{col}")
             show_empty = st.toggle("Show finished bottles", key=f"empty-{table}")
+        with st.popover("Sort", icon=":material/sort:", width="content"):
+            sort = st.radio("Sort by", sorts, key=sort_key, label_visibility="collapsed")
 
     if search:
         text = df.drop(columns="ID").astype(object).fillna("").astype(str).agg(" ".join, axis=1)
         df = df[text.str.contains(search, case=False, regex=False)]
-    if chosen:
-        df = df[df[category].isin(chosen)]
-    if cellars:
-        df = df[df["Cellar"].isin(cellars)]
+    for col, values in chosen.items():
+        if values:
+            df = df[df[col].isin(values)]
     if not show_empty:
         df = df[df["Quantity"] > 0]
-    # Bottles to drink soon first, then by name
-    urgent = df.apply(lambda row: not is_urgent(status(table, row)), axis=1) if len(df) else []
-    return df.assign(_later=urgent).sort_values(["_later", "Name"]).drop(columns="_later")
+    if SORTS[sort] is None:  # bottles to drink soon first, then by name
+        df = df.assign(_key=~df["Status"].map(is_urgent)).sort_values(["_key", "Name"])
+    else:
+        col, ascending = SORTS[sort]
+        df = df.assign(_key=df["Community score"].map(score_value) if col == "_score" else df[col])
+        df = df.sort_values(["_key", "Name"], ascending=[ascending, True], na_position="last")
+    return df.drop(columns=["_key", "Status"])
 
 
 INTEGERS = {"Vintage", "Quantity", "Drink from", "Drink until"}
