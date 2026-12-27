@@ -15,7 +15,7 @@ BACKEND = "gsheets"
 
 WINE_COLOURS = ["Red", "White", "Rosé", "Sparkling", "Sweet"]
 CELLARS = ["Audric France", "Audric Portugal", "Adrien", "Dad's"]
-BEER_FORMATS = ["25 cl", "33 cl", "37.5 cl", "44 cl", "47.5 cl", "50 cl", "75 cl"]
+BEER_FORMATS = ["25 cl", "33 cl", "35.5 cl", "37.5 cl", "44 cl", "47.5 cl", "50 cl", "66 cl", "75 cl"]
 BEST_BEFORE_WARNING = timedelta(days=60)
 
 # One CSV file / Google Sheet tab per table
