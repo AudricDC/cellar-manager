@@ -26,12 +26,12 @@ TABLES = {
     "Beers": ["ID", "Name", "Brewery", "Country", "Style", "Vintage", "ABV", "Format", "Quantity", "Cellar", "Location",
               "Best before", "Drink from", "Drink until", "Price", "Est. price", "Purchase date", "Rating", "Community score",
               "Food pairing", "Notes"],
-    "Tastings": ["Date", "Type", "Name", "Producer", "Vintage", "Rating", "Occasion", "Notes"],
+    "Tastings": ["Date", "Type", "Name", "Producer", "Vintage", "Bottles", "Rating", "Occasion", "Notes"],
 }
 # Price = what you paid. Est. price = current market price found online.
 # Rating = your own score, 0.25 to 5 in steps of 0.25 (like Untappd). Community score = online score with its source, e.g. "4.1/5 Vivino".
 NOTES_MAX = 255  # max characters for Notes (bottles and tastings)
-NUMERIC = {"Vintage", "Quantity", "Drink from", "Drink until", "Price", "Est. price", "ABV", "Rating"}
+NUMERIC = {"Vintage", "Quantity", "Drink from", "Drink until", "Price", "Est. price", "ABV", "Rating", "Bottles"}
 DATES = {"Purchase date", "Best before", "Date"}
 # Per bottle table: icon, singular label, producer column
 KINDS = {
@@ -145,6 +145,8 @@ def write_sheet(table: str, df: pd.DataFrame) -> None:
     rows = [[float(v) if col in NUMERIC and v != "" else v for col, v in zip(TABLES[table], row)]
             for row in df.values.tolist()]
     rows = [[int(v) if isinstance(v, float) and v.is_integer() else v for v in row] for row in rows]
+    if ws.col_count < len(TABLES[table]):  # a column was added to the table since the tab was created
+        ws.add_cols(len(TABLES[table]) - ws.col_count)
     old_row_count = len(ws.col_values(1))
     ws.update([TABLES[table]] + rows, "A1", value_input_option="RAW")
     # Clear leftover rows if bottles were deleted
@@ -191,6 +193,8 @@ def normalize(table: str, df: pd.DataFrame) -> pd.DataFrame:
             df[col] = df[col].astype(object).fillna("").astype(str)
     if "Quantity" in df:
         df["Quantity"] = df["Quantity"].fillna(0).astype(int)
+    if "Bottles" in df:  # tastings logged before this column existed were one bottle each
+        df["Bottles"] = df["Bottles"].fillna(1).clip(lower=1).astype(int)
     if "ID" in df:
         missing = df["ID"].str.strip() == ""
         df.loc[missing, "ID"] = [new_id() for _ in range(missing.sum())]
@@ -317,24 +321,28 @@ def change_quantity(table: str, bottle_id: str, delta: int) -> None:
     save(table, df)
 
 
-@st.dialog("🥂 Drink a bottle")
+@st.dialog("🥂 Drink")
 def drink_dialog(table: str, bottle_id: str) -> None:
     row = get(table).set_index("ID").loc[bottle_id]
     title, _ = describe(table, row)
     st.markdown(f"**{title}**")
     with st.form("drink"):
-        tasted_on = st.date_input("Date", value=date.today())
+        left, right = st.columns(2)
+        tasted_on = left.date_input("Date", value=date.today())
+        bottles = right.number_input("Bottles drunk", min_value=1, max_value=max(1, int(row["Quantity"])),
+                                     value=1, step=1)
         rating = st.number_input("My rating (0.25-5)", min_value=0.25, max_value=5.0, value=None, step=0.25)
         occasion = st.text_input("Occasion", placeholder="Dinner with friends…")
         notes = st.text_area("Tasting notes", max_chars=NOTES_MAX)
-        if st.form_submit_button("Log it and remove one bottle", type="primary"):
-            change_quantity(table, bottle_id, -1)
+        if st.form_submit_button("Log it and remove the bottles", type="primary"):
+            change_quantity(table, bottle_id, -int(bottles))
             tasting = {
                 "Date": tasted_on,
                 "Type": KINDS[table]["label"].capitalize(),
                 "Name": row["Name"],
                 "Producer": row[KINDS[table]["producer"]],
                 "Vintage": row.get("Vintage"),
+                "Bottles": bottles,
                 "Rating": rating,
                 "Occasion": occasion,
                 "Notes": notes,
@@ -863,35 +871,35 @@ def render_overview() -> None:
 
 
 def render_tastings(table: str, tastings: pd.DataFrame) -> None:
-    """Tastings of one kind (wine or beer), newest first. Tick rows to delete them (e.g. logged by mistake)."""
+    """Tastings of one kind (wine or beer), newest first. Edit cells or delete rows, then save."""
     kind = KINDS[table]
-    recent = tastings[tastings["Type"] == kind["label"].capitalize()]
+    label = kind["label"].capitalize()
+    recent = tastings[tastings["Type"] == label]
     if recent.empty:
         st.caption(f"No {kind['label']} tastings yet: use 🥂 Drink on a bottle.")
         return
     recent = recent.sort_values("Date", ascending=False, na_position="last")
     key = f"tastings-{table}"
-    picked = st.dataframe(recent, hide_index=True, height=min(400, 38 + 35 * len(recent)), key=key,
-                          on_select="rerun", selection_mode="multi-row",
-                          column_order=[c for c in TABLES["Tastings"] if c != "Type"],
-                          column_config={"Producer": kind["producer"],
-                                         "Rating": st.column_config.NumberColumn(format="%.2f ⭐"),
-                                         "Vintage": st.column_config.NumberColumn(format="%d")})
-    rows = picked.selection.rows
-    if not rows:
-        st.caption("Tick rows to delete tastings logged by mistake.")
-        return
-    labels = [f"{r['Name']} ({r['Date']})" for _, r in recent.iloc[rows].iterrows()]
-    st.caption("Selected: " + ", ".join(labels) + ". Deleting doesn't put the bottle back: use ➕ on its card.")
-    with st.container(horizontal=True, vertical_alignment="center"):
-        sure = st.checkbox(f"Yes, delete {len(rows)} tasting{'s' if len(rows) > 1 else ''}",
-                           key=f"confirm-{key}")
-        if st.button("🗑️ Delete", disabled=not sure, key=f"delete-{key}"):
-            save("Tastings", tastings.drop(index=recent.index[rows]))
-            for k in (key, f"confirm-{key}"):
-                st.session_state.pop(k, None)
-            st.toast(f"Deleted {len(rows)} tasting{'s' if len(rows) > 1 else ''}", icon="🗑️")
-            st.rerun()
+    edited = st.data_editor(
+        recent, key=key, num_rows="dynamic", hide_index=True, height=min(400, 38 + 35 * (len(recent) + 1)),
+        column_order=[c for c in TABLES["Tastings"] if c != "Type"],
+        column_config={
+            "Date": st.column_config.DateColumn(format="YYYY-MM-DD"),
+            "Producer": kind["producer"],
+            "Vintage": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
+            "Bottles": st.column_config.NumberColumn(min_value=1, step=1, format="%d", default=1),
+            "Rating": st.column_config.NumberColumn(min_value=0.25, max_value=5.0, step=0.25, format="%.2f ⭐"),
+            "Notes": st.column_config.TextColumn(max_chars=NOTES_MAX),
+        },
+    )
+    st.caption("Edit any cell, or select rows and delete them, then save. "
+               "Changing or deleting a tasting doesn't change the bottle count: use ➖ / ➕ on its card.")
+    if st.button("💾 Save tastings", key=f"save-{key}", type="primary"):
+        edited = edited.assign(Type=label)
+        save("Tastings", pd.concat([tastings[tastings["Type"] != label], edited], ignore_index=True))
+        st.session_state.pop(key, None)
+        st.toast("Tastings saved", icon="✅")
+        st.rerun()
 
 
 st.session_state.setdefault("data", {})
